@@ -36,6 +36,8 @@ def reset_deadline(now, hours, default_pings=3):
     if now >= state["next"]:
         slots = load_json("pingcount.json")
         for slot in slots:
+            if "budgets" in slot:
+                slot["remaining"] = slot["budgets"].copy()
             slot["ping_count"] = slot.get("max_pings", default_pings)
         save_json("pingcount.json", slots)
         state["next"] += ((now - state["next"]) // period + 1) * period

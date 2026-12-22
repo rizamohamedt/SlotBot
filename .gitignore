@@ -40,3 +40,5 @@ tickets.json
 redeems.json
 schedule.json
 expired.json
+channel_rules.json
+trials.json

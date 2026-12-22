@@ -11,6 +11,13 @@ from storage import load_json, save_json, reset_deadline
 from functools import wraps
 import os
 import io
+import sys
+import json
+from pathlib import Path
+from typing import Literal
+
+if __name__ == "__main__":
+    os.chdir(Path(__file__).resolve().parent)
 import asyncio
 import logging
 import time
@@ -53,7 +60,31 @@ def serialized(fn):
     return wrapped
 
 
-config = load_json(CONFIG_PATH, default={})
+try:
+    config = load_json(CONFIG_PATH, default={})
+except json.JSONDecodeError as exc:
+    raise SystemExit(f"Invalid config.json at line {exc.lineno}, column {exc.colno}.") from None
+if not isinstance(config, dict):
+    raise SystemExit("config.json must contain a JSON object.")
+for key in (
+    "staffrole",
+    "premiumeroleid",
+    "guildid",
+    "categoryid_1",
+    "categoryid_2",
+    "slot_role_id",
+    "log_channel_id",
+    "ticket_category_id",
+    "default_ping_count",
+    "ping_reset_hours",
+    "reminder_hours",
+    "trial_role_id",
+    "trial_hours",
+):
+    if key in config and (not str(config[key]).isascii() or not str(config[key]).isdigit()):
+        raise SystemExit(f"Set {key} in config.json to a nonnegative integer.")
+if not isinstance(config.get("prefix", ","), str) or not 1 <= len(config.get("prefix", ",")) <= 12:
+    raise SystemExit("Set prefix in config.json to 1–12 characters.")
 REQUIRED_KEYS = [
     "prefix",
     "staffrole",
@@ -82,7 +113,9 @@ REMINDER_HOURS = max(0, int(config.get("reminder_hours", 24)))
 TICKET_CATEGORY_ID = int(config.get("ticket_category_id", 0))
 
 # ─── Bot Setup ───────────────────────────────────────────────────────────────
-intents = discord.Intents.all()
+intents = discord.Intents.default()
+intents.members = True
+intents.message_content = True
 bot = commands.Bot(
     command_prefix=PREFIX,
     intents=intents,
@@ -193,15 +226,45 @@ def build_rules_embed(guild):
 
 
 # ─── Events ──────────────────────────────────────────────────────────────────
+def blocked(channel, name):
+    rules = load_json("channel_rules.json", {})
+    return any(name in rules.get(str(key), []) for key in (channel.id, getattr(channel, "parent_id", None)))
+
+
+class ChannelDisabled(commands.CheckFailure):
+    pass
+
+
 @bot.check
 async def configured_server(ctx):
-    return bool(ctx.guild and (ctx.guild.id == GUILD_ID or (not GUILD_ID and ctx.command.name == "setup")))
+    if not ctx.guild:
+        return False
+    if not GUILD_ID:
+        return ctx.command.name in ("setup", "help") and len(bot.guilds) == 1
+    if ctx.guild.id != GUILD_ID:
+        return False
+    if blocked(ctx.channel, ctx.command.name):
+        raise ChannelDisabled()
+    return True
 
 
 async def configured_interaction(interaction):
-    if GUILD_ID and interaction.guild_id == GUILD_ID:
+    name = (interaction.data or {}).get("name")
+    if not GUILD_ID and name == "setup" and interaction.guild_id and len(bot.guilds) == 1:
         return True
-    await interaction.response.send_message("Use this command in the configured server.", ephemeral=True)
+    if GUILD_ID and interaction.guild_id == GUILD_ID:
+        if name and blocked(interaction.channel, name):
+            if interaction.type != discord.InteractionType.autocomplete:
+                await interaction.response.send_message(
+                    "This command is disabled in this channel.", ephemeral=True
+                )
+            return False
+        return True
+    if interaction.type != discord.InteractionType.autocomplete:
+        await interaction.response.send_message(
+            "Use the configured server. For first setup, invite me to one server and run /setup.",
+            ephemeral=True,
+        )
     return False
 
 
@@ -218,6 +281,8 @@ async def on_ready():
             save_json(p, [])
     if not expire_slots.is_running():
         expire_slots.start()
+    if not expire_trials.is_running():
+        expire_trials.start()
     if not reset_pings.is_running():
         reset_pings.start()
     try:
@@ -229,6 +294,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, ChannelDisabled):
+        return
     if isinstance(error, commands.MissingRole):
         await ctx.send(
             embed=discord.Embed(
@@ -385,33 +452,125 @@ async def before_reset_pings():
 # ─── Help ────────────────────────────────────────────────────────────────────
 @bot.command()
 async def help(ctx):
-    e = discord.Embed(title="🎰 SlotBot Help Menu", description="All available commands:", color=0x8A2BE2)
-    staff = (
-        f"**`{PREFIX}create`** – Create a slot\n**`{PREFIX}renew`** – Renew a slot\n"
-        f"**`{PREFIX}extend`** – Extend duration\n**`{PREFIX}transfer`** – Transfer ownership\n"
-        f"**`{PREFIX}revoke`** – Revoke a slot\n**`{PREFIX}hold`** / **`{PREFIX}unhold`** – Hold/unhold\n"
-        f"**`{PREFIX}add`** / **`{PREFIX}remove`** – Add/remove role\n**`{PREFIX}delete`** – Delete channel\n"
-        f"**`{PREFIX}warn`** – Warn a user\n**`{PREFIX}blacklist`** / **`{PREFIX}unblacklist`** – Manage blacklist\n"
-        f"**`{PREFIX}slotinfo`** / **`{PREFIX}slots`** – View info\n**`{PREFIX}announce`** – Send embed\n"
-        f"**`{PREFIX}setup`** – Setup wizard"
-    )
-    user = (
-        f"**`{PREFIX}ping`** – Ping in slot\n**`{PREFIX}nuke`** – Clear messages\n"
-        f"**`{PREFIX}myslot`** – Your slot info\n**`{PREFIX}stats`** – Bot stats\n"
-        f"**`{PREFIX}uptime`** – Bot uptime\n**`{PREFIX}serverinfo`** – Server info\n"
-        f"**`{PREFIX}leaderboard`** – Slot leaderboard\n**`{PREFIX}history`** – Recent activity"
-    )
-    e.add_field(name="🛡️ Staff Commands", value=staff, inline=False)
-    e.add_field(name="👤 User Commands", value=user, inline=False)
-    e.add_field(
-        name="⚡ Slash Commands",
-        value="`/setupcheck` `/redeem` `/expiring` `/ping` `/slotinfo` `/stats` `/myslot` `/serverinfo` `/leaderboard`",
+    embed = discord.Embed(title="SlotBot", color=0x5865F2)
+    embed.add_field(
+        name="Members",
+        value=(
+            f"`/redeem` claim a code privately · `/myslot` check balance and expiry\n"
+            f"`{PREFIX}ping here` or `{PREFIX}ping everyone` inside your slot · `/ping` check latency"
+        ),
         inline=False,
     )
-    if ctx.guild and ctx.guild.icon:
-        e.set_thumbnail(url=ctx.guild.icon.url)
-    e.set_footer(text=f"SlotBot v3.0 • Prefix: {PREFIX} • @rizamohamedt")
-    await ctx.send(embed=e, delete_after=120)
+    if int(config.get("trial_role_id", 0)):
+        embed.add_field(name="Trial", value="`/trial` request one-time access", inline=False)
+    embed.add_field(
+        name="Staff",
+        value=(
+            f"`{PREFIX}create @alex 7 d 3 category1 shop` · `/limits` set ping budgets\n"
+            f"`/expiring` review renewals · `{PREFIX}extend @alex 7 d` add a week\n"
+            f"`{PREFIX}ticket` publish support panel · `{PREFIX}createredeem 7 d 3 category1 1` issue a code"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Administrators",
+        value="`/setup` configure · `/setupcheck` diagnose · `/channelrule` restrict commands",
+        inline=False,
+    )
+    embed.url = "https://github.com/rizamohamedt/SlotBot/blob/main/docs/commands.md"
+    try:
+        await ctx.send(embed=embed, delete_after=120)
+    except discord.HTTPException:
+        await ctx.send("\n".join(f"{f.name} — {f.value}" for f in embed.fields), delete_after=120)
+
+
+@bot.tree.command(
+    name="channelrule", description="Allow or block a SlotBot command in a channel and its threads"
+)
+@app_commands.default_permissions(administrator=True)
+async def channelrule(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+    action: Literal["block", "allow", "list"],
+    command: str = "",
+):
+    if not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Administrators only.", ephemeral=True)
+    rules = load_json("channel_rules.json", {})
+    key = str(channel.id)
+    names = set(rules.get(key, []))
+    if action != "list":
+        name = command.strip().lower().removeprefix(PREFIX).removeprefix("/")
+        if name in ("channelrule", "setup", "setupcheck") or not (
+            bot.get_command(name) or bot.tree.get_command(name)
+        ):
+            return await interaction.response.send_message(
+                "Choose a SlotBot command other than setup, setupcheck or channelrule.", ephemeral=True
+            )
+        if action == "block":
+            names.add(name)
+        else:
+            names.discard(name)
+        rules[key] = sorted(names)
+        save_json("channel_rules.json", rules)
+        add_to_history(
+            "channel_rule", staff=interaction.user.id, channelid=channel.id, command=name, change=action
+        )
+    await interaction.response.send_message(
+        f"Blocked in {channel.mention}: " + (", ".join(sorted(names)) or "none"), ephemeral=True
+    )
+
+
+@bot.tree.command(name="setup", description="Configure SlotBot by choosing roles and categories")
+@app_commands.default_permissions(administrator=True)
+@serialized
+async def slash_setup(
+    interaction: discord.Interaction,
+    staff: discord.Role,
+    buyer: discord.Role,
+    holder: discord.Role,
+    first: discord.CategoryChannel,
+    second: discord.CategoryChannel,
+    pings: app_commands.Range[int, 0, 1000] = 3,
+    logs: discord.TextChannel = None,
+):
+    if not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("Administrators only.", ephemeral=True)
+    values = dict(
+        guildid=interaction.guild_id,
+        staffrole=staff.id,
+        premiumeroleid=buyer.id,
+        slot_role_id=holder.id,
+        categoryid_1=first.id,
+        categoryid_2=second.id,
+        default_ping_count=pings,
+        log_channel_id=logs.id if logs else 0,
+    )
+    result = store_setup(interaction.guild, values)
+    await interaction.response.send_message(result, ephemeral=True)
+
+
+def store_setup(guild, values):
+    current = load_json(CONFIG_PATH, {})
+    if int(current.get("guildid", 0)) not in (0, guild.id):
+        return "This installation already belongs to a different server."
+    roles = [guild.get_role(values[k]) for k in ("staffrole", "premiumeroleid", "slot_role_id")]
+    if any(not role or role.is_default() for role in roles) or roles[0] in roles[1:]:
+        return "Choose valid roles and keep staff separate from buyers and holders."
+    if any(
+        not r.is_assignable() or r.permissions.administrator or r.permissions.manage_roles for r in roles[1:]
+    ):
+        return "Choose non-moderator buyer and holder roles below the bot, without Administrator or Manage Roles."
+    cats = {values["categoryid_1"], values["categoryid_2"]}
+    if len(cats) != 2 or not cats.issubset({c.id for c in guild.categories}):
+        return "Choose two different categories in this server."
+    if values["log_channel_id"] and not isinstance(
+        guild.get_channel(values["log_channel_id"]), discord.TextChannel
+    ):
+        return "Choose a text channel for logs or skip it."
+    current.update(values)
+    save_json(CONFIG_PATH, current)
+    return "Settings saved. Restart the bot, then run /setupcheck."
 
 
 class SlotControls(discord.ui.View):
@@ -605,6 +764,8 @@ async def renew(
         reminded=None,
         held=False,
     )
+    if "budgets" in renewed:
+        renewed["remaining"] = renewed["budgets"].copy()
     slots = [s for s in load_json(PINGCOUNT_PATH) if s["channelid"] != channel.id]
     slots.append(renewed)
     for path in (DATA_PATH, PINGCOUNT_PATH):
@@ -1126,7 +1287,7 @@ async def setup(ctx):
         ("How many **default pings** per slot? (e.g., 3)", "default_ping_count"),
     ]
 
-    new_config = load_json(CONFIG_PATH, default={})
+    new_config = {}
     new_config["guildid"] = ctx.guild.id
 
     for question, key in questions:
@@ -1144,18 +1305,97 @@ async def setup(ctx):
         except ValueError:
             return await ctx.send("❌ Invalid number. Setup cancelled.")
 
-    if new_config["categoryid_1"] == new_config["categoryid_2"]:
-        return await ctx.send("Choose two different categories. Setup cancelled.")
-    if new_config["staffrole"] in (new_config["slot_role_id"], new_config["premiumeroleid"], ctx.guild.id):
-        return await ctx.send("Staff must have a separate role. Setup cancelled.")
-    save_json(CONFIG_PATH, new_config)
-    e = discord.Embed(
-        title="✅ Setup Complete!",
-        description="Configuration saved to `config.json`.\n\n**⚠️ Restart the bot** for changes to take effect.\n\nMake sure to also set your bot token in `config.json` or via the `SLOTBOT_TOKEN` environment variable.",
-        color=discord.Color.green(),
+    await ctx.send(
+        store_setup(ctx.guild, {k: new_config[k] for k in ("guildid", *(key for _, key in questions))})
     )
-    await ctx.send(embed=e)
-    logger.info(f"Setup wizard completed by {ctx.author}")
+
+
+@bot.tree.command(name="trial", description="Claim one limited preview of this server's trial role")
+async def trial(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await claim_trial(interaction.guild, interaction.user)
+    await interaction.followup.send(result, ephemeral=True)
+
+
+@serialized
+async def claim_trial(guild, member):
+    role_id = int(config.get("trial_role_id", 0))
+    hours = int(config.get("trial_hours", 72))
+    if not role_id or not 1 <= hours <= 720:
+        return "Trials are disabled on this server."
+    role = guild.get_role(role_id)
+    if (
+        not role
+        or role_id in (STAFF_ROLE_ID, PREMIUM_ROLE_ID, SLOT_ROLE_ID)
+        or not role.is_assignable()
+        or role.permissions.value & ~discord.Permissions(view_channel=True, read_message_history=True).value
+    ):
+        return "Ask an administrator to configure a separate read-only trial role."
+    if member.bot or is_blacklisted(member.id) or get_user_slot(member.id) or role in member.roles:
+        return "You are not eligible for a trial."
+    records = load_json("trials.json", {})
+    key = str(member.id)
+    if key in records:
+        return "You have already claimed your trial."
+    deadline = int(time.time()) + hours * 3600
+    records[key] = {"role": role_id, "end": deadline}
+    save_json("trials.json", records)
+    try:
+        await member.add_roles(role, reason="SlotBot trial")
+    except discord.HTTPException:
+        del records[key]
+        save_json("trials.json", records)
+        return "Could not grant access. Ask staff to check the trial role."
+    add_to_history("trial_started", userid=member.id)
+    return f"Trial access ends <t:{deadline}:R>."
+
+
+@tasks.loop(minutes=1)
+@serialized
+async def expire_trials():
+    guild = bot.get_guild(GUILD_ID)
+    if not guild or guild.unavailable:
+        return
+    records = load_json("trials.json", {})
+    for key, record in records.items():
+        if record.get("closed") or record["end"] > time.time():
+            continue
+        member = guild.get_member(int(key))
+        role = guild.get_role(record["role"])
+        if member and role and role in member.roles:
+            try:
+                await member.remove_roles(role, reason="Trial ended")
+            except discord.HTTPException:
+                logger.warning("Retrying trial removal for member %s", key)
+                continue
+        record["closed"] = True
+        save_json("trials.json", records)
+        add_to_history("trial_ended", userid=int(key))
+
+
+@bot.tree.command(name="limits", description="Staff: set a fresh split ping allowance for a slot")
+@serialized
+async def limits(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+    here: app_commands.Range[int, 0, 1000],
+    everyone: app_commands.Range[int, 0, 1000],
+):
+    if not any(r.id == STAFF_ROLE_ID for r in interaction.user.roles):
+        return await interaction.response.send_message("Staff only.", ephemeral=True)
+    slot = get_slot_data(channel.id)
+    if not slot or slot["endtime"] <= time.time():
+        return await interaction.response.send_message("Choose an active slot.", ephemeral=True)
+    amounts = {"here": here, "everyone": everyone}
+    update_slot(
+        channel.id, budgets=amounts, remaining=amounts, max_pings=here + everyone, ping_count=here + everyone
+    )
+    add_to_history(
+        "limits", staff=interaction.user.id, channelid=channel.id, userid=slot["userid"], **amounts
+    )
+    await interaction.response.send_message(
+        f"{channel.mention} refilled with {here} here and {everyone} everyone pings.", ephemeral=True
+    )
 
 
 # ─── User: Ping ──────────────────────────────────────────────────────────────
@@ -1169,11 +1409,17 @@ async def ping(ctx, mention: str = "here"):
     deadline = reset_deadline(now, PING_RESET_HOURS, DEFAULT_PING_COUNT)
     slot = get_slot_data(ctx.channel.id)
     if not slot or slot["userid"] != ctx.author.id:
-        return await ctx.send("Use this in your own slot.")
+        own = get_user_slot(ctx.author.id)
+        if own:
+            return await ctx.send(f"Use this in your slot: <#{own['channelid']}>.")
+        return await ctx.send("No active slot for this account. Use /myslot or ask staff to check the owner.")
     if slot.get("held") or slot["endtime"] <= now or is_blacklisted(ctx.author.id):
         return await ctx.send("This slot is not active.")
     if slot["ping_count"] <= 0:
         return await ctx.send(f"No pings left. Your allowance resets <t:{deadline}:R>.")
+    remaining = slot.get("remaining")
+    if remaining is not None and remaining[target] <= 0:
+        return await ctx.send(f"No {target} pings left. Resets <t:{deadline}:R>.")
     cooldown = slot.get("last_ping", 0) + 30
     if cooldown > now:
         return await ctx.send(f"Try again <t:{cooldown}:R>.")
@@ -1185,7 +1431,11 @@ async def ping(ctx, mention: str = "here"):
         delete_after=5,
     )
     left = slot["ping_count"] - 1
-    update_slot(ctx.channel.id, ping_count=left, last_ping=now)
+    changes = dict(ping_count=left, last_ping=now)
+    if remaining is not None:
+        remaining[target] -= 1
+        changes["remaining"] = remaining
+    update_slot(ctx.channel.id, **changes)
     add_to_history("ping", userid=ctx.author.id, channelid=ctx.channel.id, target=target)
     await ctx.send(f"{left}/{slot.get('max_pings', DEFAULT_PING_COUNT)} pings left · resets <t:{deadline}:R>")
 
@@ -1231,6 +1481,9 @@ def slot_dashboard(user_id):
     )
     left, limit = slot["ping_count"], slot.get("max_pings", DEFAULT_PING_COUNT)
     embed.add_field(name="Pings", value=f"{left}/{limit}  {make_bar(left, limit)}", inline=False)
+    if "remaining" in slot:
+        for target, amount in slot["remaining"].items():
+            embed.add_field(name=f"@{target}", value=f"{amount}/{slot['budgets'][target]}")
     embed.add_field(name="Resets", value=f"<t:{deadline}:R>")
     embed.add_field(name="Expires", value=f"<t:{int(slot['endtime'])}:R>")
     embed.add_field(name="Warnings", value=str(slot.get("warnings", 0)))
@@ -1917,8 +2170,27 @@ async def on_connect():
 
 # ─── Run ─────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    if not TOKEN:
-        logger.error("No bot token! Set in config.json or SLOTBOT_TOKEN env var.")
-        exit(1)
+    token_ready = isinstance(TOKEN, str) and TOKEN.strip().lower() not in (
+        "",
+        "your_bot_token_here",
+        "your_token_here",
+    )
+    if "--check" in sys.argv:
+        print("Config directory:", Path.cwd())
+        print("Token:", "present (not verified)" if token_ready else "missing")
+        print("Server settings:", "run /setup" if missing else "present")
+        print("Enable Server Members Intent and Message Content Intent in the Discord Developer Portal.")
+        sys.exit(0 if token_ready and not missing else 1)
+    if not token_ready:
+        raise SystemExit("Set SLOTBOT_TOKEN in your environment before starting SlotBot.")
     logger.info("Starting SlotBot v3.0...")
-    bot.run(TOKEN, log_handler=None)
+    try:
+        bot.run(TOKEN.strip(), log_handler=None)
+    except discord.LoginFailure:
+        raise SystemExit(
+            "Discord rejected SLOTBOT_TOKEN. Check the bot token in the Developer Portal."
+        ) from None
+    except discord.PrivilegedIntentsRequired:
+        raise SystemExit(
+            "Enable Server Members Intent and Message Content Intent in Developer Portal → Bot, then restart."
+        ) from None
