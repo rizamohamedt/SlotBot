@@ -264,3 +264,90 @@ class Slots(unittest.IsolatedAsyncioTestCase):
         await bot.slash_slotinfo.callback(interaction)
         embed = interaction.response.send_message.await_args.kwargs["embed"]
         self.assertEqual(embed.fields[0].value, "<@1> (left)")
+
+    async def test_setup_selectors(self):
+        staff, buyer, holder = [Mock(id=i) for i in (30, 40, 50)]
+        for role in (staff, buyer, holder):
+            role.is_default.return_value = False
+            role.permissions = discord.Permissions.none()
+        self.guild.get_role.side_effect = {30: staff, 40: buyer, 50: holder}.get
+        self.guild.categories = [Mock(id=20), Mock(id=21)]
+        interaction = Mock(guild=self.guild, guild_id=10, user=self.member, response=AsyncMock())
+        await bot.slash_setup.callback(interaction, staff, buyer, holder, *self.guild.categories)
+        self.assertEqual(load_json("config.json")["guildid"], 10)
+        buyer.permissions.administrator = True
+        await bot.slash_setup.callback(interaction, staff, buyer, holder, *self.guild.categories, 8)
+        self.assertEqual(load_json("config.json")["default_ping_count"], 3)
+
+    async def test_filtered_commands(self):
+        interaction = Mock(
+            guild_id=10, user=self.member, response=AsyncMock(), channel=self.channel, data={"name": "ping"}
+        )
+        await bot.channelrule.callback(interaction, self.channel, "block", ",ping")
+        self.ctx.command.name = "ping"
+        with self.assertRaises(bot.ChannelDisabled):
+            await bot.configured_server(self.ctx)
+        self.assertFalse(await bot.configured_interaction(interaction))
+        self.assertTrue(bot.blocked(Mock(id=9, parent_id=2), "ping"))
+        self.assertFalse(bot.blocked(Mock(id=9, parent_id=None), "ping"))
+        await bot.channelrule.callback(interaction, self.channel, "allow", "/ping")
+        self.assertTrue(await bot.configured_interaction(interaction))
+
+    async def test_channel_rules_admin_and_recovery(self):
+        interaction = Mock(user=self.member, response=AsyncMock())
+        self.member.guild_permissions.administrator = False
+        await bot.channelrule.callback(interaction, self.channel, "block", "help")
+        self.member.guild_permissions.administrator = True
+        await bot.channelrule.callback(interaction, self.channel, "block", "channelrule")
+        self.assertFalse(load_json("channel_rules.json"))
+
+    async def test_split_balances_and_reset(self):
+        save_json("pingcount.json", [self.slot])
+        self.member.roles = [Mock(id=30)]
+        interaction = Mock(user=self.member, response=AsyncMock())
+        await bot.limits.callback(interaction, self.channel, 2, 0)
+        await bot.ping.callback(self.ctx, "@everyone")
+        self.assertEqual(bot.get_user_slot(1)["ping_count"], 2)
+        await bot.ping.callback(self.ctx, "@here")
+        self.assertEqual(bot.get_user_slot(1)["remaining"], {"here": 1, "everyone": 0})
+        reset_deadline(int(time.time()) + 86401, 24)
+        self.assertEqual(bot.get_user_slot(1)["remaining"], {"here": 2, "everyone": 0})
+
+    async def test_one_trial_per_account(self):
+        role = Mock(id=888, permissions=discord.Permissions.none())
+        self.guild.get_role.side_effect = None
+        self.guild.get_role.return_value = role
+        with patch.dict(bot.config, trial_role_id=888, trial_hours=1):
+            await asyncio.gather(*(bot.claim_trial(self.guild, self.member) for _ in range(2)))
+            self.member.add_roles.assert_awaited_once()
+            self.member.roles = [role]
+            with patch("main.time.time", return_value=int(time.time()) + 3601):
+                await bot.expire_trials()
+            self.member.remove_roles.assert_awaited_once()
+            self.member.roles = []
+            self.assertIn("already", await bot.claim_trial(self.guild, self.member))
+
+    async def test_trial_opt_in(self):
+        with patch.dict(bot.config, trial_role_id=0):
+            self.assertIn("disabled", await bot.claim_trial(self.guild, self.member))
+        with patch.dict(bot.config, trial_role_id=30):
+            self.guild.get_role.side_effect = None
+            self.guild.get_role.return_value = Mock(id=30)
+            await bot.claim_trial(self.guild, self.member)
+        self.member.add_roles.assert_not_awaited()
+
+    async def test_help_fallback(self):
+        self.ctx.send.side_effect = [
+            discord.HTTPException(Mock(status=400, reason="invalid"), "bad embed"),
+            None,
+        ]
+        await bot.help.callback(self.ctx)
+        self.assertNotIn("thumbnail", self.ctx.send.await_args_list[0].kwargs["embed"].to_dict())
+        self.assertIn("/setup", self.ctx.send.await_args.args[0])
+
+    async def test_wrong_channel_redirect(self):
+        save_json("pingcount.json", [self.slot])
+        self.ctx.channel.id = 999
+        await bot.ping.callback(self.ctx, "@everyone")
+        self.assertIn("<#2>", self.ctx.send.await_args.args[0])
+        self.assertEqual(bot.get_user_slot(1)["ping_count"], 1)
