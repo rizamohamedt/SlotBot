@@ -9,15 +9,20 @@ Use `,help` in Discord for the command list. Durations use `d` for days or `m` f
 | `/myslot` or `,myslot` | check your slot, expiry, and remaining pings |
 | `,ping here` or `,ping everyone` | spend one ping in your slot |
 | `/ping` | check bot latency without sending a mention |
-| `,redeem CODE` | claim a slot with a code from staff |
+| `/redeem` | claim a slot with a code from staff |
 | `,nuke` | clear your slot’s messages except the bot’s embeds |
 
 ## Staff
 
+Use `/expiring` for a private list of up to 20 upcoming renewals. Set `days` from 1 to 90 to change the default seven-day window. Administrators can run `/setupcheck` to check roles, categories and bot permissions.
+
+The last argument of `,createredeem` sets the number of claims. Each member can use a code once. The bot sends new codes and code lists by DM. Run `,deleteredeem` in a staff-only channel since the command contains the code.
+
+
 | task | examples |
 | --- | --- |
 | create or extend a slot | `,create @alex 7 d 3 category1 shop` · `,extend @alex 7 d` |
-| renew (clears up to 1,000 messages) or revoke | `,renew @alex #shop 7 d` · `,revoke @alex #shop` |
+| renew without deleting messages or revoke | `,renew @alex #shop 7 d` · `,revoke @alex #shop` |
 | change the owner | `,transfer @alex @sam` |
 | pause or resume posting in the current slot | `,hold` · `,unhold` |
 | inspect slots | `,slots` · `,slotinfo #shop` |
@@ -27,7 +32,11 @@ Use `,help` in Discord for the command list. Durations use `d` for days or `m` f
 | generate a single-use code | `,createredeem 7 d 3 category1 1` |
 | manage codes | `,redeems` · `,deleteredeem CODE` |
 | send an announcement | `,announce slots are open` |
-| delete the current channel | `,delete` |
+| delete the current managed slot channel | `,delete` |
+
+## Tickets
+
+Use `,ticket` to publish a support panel. The opener or staff can close the ticket. The transcript is a text file with timestamps, messages and attachment names. The bot leaves tickets open if the transcript exceeds 8 MiB. If the owner blocks DMs, a staff member can close the ticket and receive the transcript instead.
 
 ## Server stats and activity
 

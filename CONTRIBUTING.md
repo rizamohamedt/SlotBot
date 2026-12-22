@@ -6,7 +6,7 @@ Thank you for your interest in contributing to SlotBot! 🎰
 
 ### Reporting Bugs
 
-1. Check the [existing issues](https://github.com/codewithriza/SlotBot/issues) to avoid duplicates.
+1. Check the [existing issues](https://github.com/rizamohamedt/SlotBot/issues) to avoid duplicates.
 2. Open a new issue with a clear title and description.
 3. Include steps to reproduce the bug.
 4. Add relevant logs from `slotbot.log` if applicable.
@@ -24,7 +24,7 @@ Thank you for your interest in contributing to SlotBot! 🎰
    ```bash
    git checkout -b feature/my-awesome-feature
    ```
-3. **Make your changes** and test them thoroughly.
+3. Run `python -m unittest discover -s tests` from the repository root. The tests use temporary files and mocked Discord calls.
 4. **Commit** with clear, descriptive messages:
    ```bash
    git commit -m "feat: add slot transfer command"
@@ -74,9 +74,8 @@ Before submitting a PR, make sure:
 
 ## Need Help?
 
-- Join our [Discord server](https://discord.gg/JdyvFVgsTN)
-- Open an [issue](https://github.com/codewithriza/SlotBot/issues)
-- Contact [@codewithriza](https://discord.com/users/887532157747212370)
+- Open an [issue](https://github.com/rizamohamedt/SlotBot/issues)
+- Contact [@rizamohamedt](https://discord.com/users/887532157747212370)
 
 ---
 

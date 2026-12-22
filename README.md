@@ -1,20 +1,31 @@
 # SlotBot
 
-Give someone a Discord channel for a few days or months. Everyone can read it, the owner can post, and SlotBot locks it when the slot expires.
+SlotBot is a self-hosted Discord bot for servers that rent out shop and advertising channels. Staff set the duration and ping allowance. Members can claim a slot with a private code, check their balance, and get a reminder before it expires.
 
-[Setup guide](docs/setup.md) · [Commands](docs/commands.md) · [Report a bug](https://github.com/rizamohamedt/SlotBot/issues)
+[Setup guide](docs/setup.md) · [Commands](docs/commands.md) · [Upgrading](docs/setup.md#upgrading) · [Report a bug](https://github.com/rizamohamedt/SlotBot/issues)
 
-### Your first slot
+### Open a shop
 
-Once you’ve [set up the bot](docs/setup.md), use the staff role to run this in Discord. Replace `@alex` with a member mention.
+After [setup](docs/setup.md), a staff member can give Alex a channel for seven days with three pings per day.
 
 ```text
 ,create @alex 7 d 3 category1 shop
 ```
 
-Alex gets **#shop** for a week and three uses of `,ping` per day. They can check their balance and expiry with `/myslot`.
+Everyone can read **#shop**. Alex can post, use `,ping here` or `,ping everyone`, and tap **My slot** to see the next reset and expiry.
 
-To give Alex another week, use `,extend @alex 7 d`. Use `,renew @alex #shop 7 d` only if you also want to clear up to 1,000 recent messages and restart the clock.
+### Let members claim a slot
+
+Run `,createredeem 7 d 3 category1 1` to receive a single-use code by DM. Send it to the buyer after payment. They enter it with `/redeem` and get their channel. Payment stays outside the bot.
+
+### Handle renewals
+
+Use `/expiring` to see which slots are due this week. Owners get a DM 24 hours before expiry if their privacy settings allow it.
+
+- `,extend @alex 7 d` adds a week to the current deadline and keeps the ping balance.
+- `,renew @alex #shop 7 d` starts a new week now and refills pings. The channel history stays intact.
+
+When time runs out, SlotBot locks posting and removes the slot roles. Staff can reopen the same channel with `,renew`.
 
 ### Setup video
 
