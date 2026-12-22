@@ -8,11 +8,26 @@ Use `,help` in Discord for the command list. Durations use `d` for days or `m` f
 | --- | --- |
 | `/myslot` or `,myslot` | check your slot, expiry, and remaining pings |
 | `,ping here` or `,ping everyone` | spend one ping in your slot |
+| `/trial` | claim a one-time preview role if the server offers it |
 | `/ping` | check bot latency without sending a mention |
 | `/redeem` | claim a slot with a code from staff |
 | `,nuke` | clear your slot’s messages except the bot’s embeds |
 
+## Channel controls
+
+Administrators can use `/channelrule` to block, allow or list commands in a text channel. A block applies to both prefix and slash commands with the same name and to threads under that channel. Buttons are separate. Blocked slash commands can still appear in Discord’s menu.
+
+```text
+/channelrule channel:#general action:block command:stats
+/channelrule channel:#general action:list
+/channelrule channel:#general action:allow command:stats
+```
+
+Setup, setup checks and channel rules stay available to administrators. Rules are stored in `channel_rules.json`.
+
 ## Staff
+
+Use `/limits channel:#shop here:2 everyone:1` to switch a slot from one shared balance to two separate allowances. This immediately refills both counts. A zero disables that mention. Renewal and scheduled resets refill each allowance separately. Existing slots keep their shared balance until staff use this command.
 
 Use `/expiring` for a private list of up to 20 upcoming renewals. Set `days` from 1 to 90 to change the default seven-day window. Administrators can run `/setupcheck` to check roles, categories and bot permissions.
 

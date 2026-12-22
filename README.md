@@ -14,9 +14,13 @@ After [setup](docs/setup.md), a staff member can give Alex a channel for seven d
 
 Everyone can read **#shop**. Alex can post, use `,ping here` or `,ping everyone`, and tap **My slot** to see the next reset and expiry.
 
+For separate allowances, use `/limits channel:#shop here:2 everyone:1`. Set `everyone` to zero for a shop that can only ping online members.
+
 ### Let members claim a slot
 
 Run `,createredeem 7 d 3 category1 1` to receive a single-use code by DM. Send it to the buyer after payment. They enter it with `/redeem` and get their channel. Payment stays outside the bot.
+
+Want to offer a preview first? [Configure a trial role](docs/setup.md#optional-trial-access) so members can use `/trial` once without receiving a paid slot.
 
 ### Handle renewals
 
@@ -33,7 +37,7 @@ When time runs out, SlotBot locks posting and removes the slot roles. Staff can 
 
 [Watch the full walkthrough ↗](https://drive.google.com/file/d/1ESOROJ6V65hZ3IOk70nerMaDbOmP12UQ/view) · 12 min 28 sec
 
-The recording shows an earlier version. For the current setup, run `,setup` as a server administrator and restart the bot.
+The recording shows an earlier version. For the current setup, pick roles and categories with `/setup` as a server administrator, restart the bot, then run `/setupcheck`.
 
 ---
 
