@@ -32,3 +32,11 @@ slotbot.log
 # ─── OS Files ────────────────────────────────────────────────────────────────
 .DS_Store
 desktop.ini
+
+# Local server state
+blacklist.json
+history.json
+tickets.json
+redeems.json
+schedule.json
+expired.json
