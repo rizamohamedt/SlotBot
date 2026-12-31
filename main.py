@@ -1353,6 +1353,7 @@ async def claim_trial(guild, member):
 @tasks.loop(minutes=1)
 @serialized
 async def expire_trials():
+    """Close expired trials only after resolving the member's role access."""
     guild = bot.get_guild(GUILD_ID)
     if not guild or guild.unavailable:
         return
@@ -1360,8 +1361,18 @@ async def expire_trials():
     for key, record in records.items():
         if record.get("closed") or record["end"] > time.time():
             continue
-        member = guild.get_member(int(key))
+        member_id = int(key)
+        member = guild.get_member(member_id)
         role = guild.get_role(record["role"])
+        if role is not None and member is None:
+            try:
+                member = await guild.fetch_member(member_id)
+            except discord.NotFound:
+                # The member has left the server and no longer holds the role.
+                pass
+            except discord.HTTPException:
+                logger.warning("Retrying trial lookup for member %s", key)
+                continue
         if member and role and role in member.roles:
             try:
                 await member.remove_roles(role, reason="Trial ended")
@@ -1370,7 +1381,7 @@ async def expire_trials():
                 continue
         record["closed"] = True
         save_json("trials.json", records)
-        add_to_history("trial_ended", userid=int(key))
+        add_to_history("trial_ended", userid=member_id)
 
 
 @bot.tree.command(name="limits", description="Staff: set a fresh split ping allowance for a slot")

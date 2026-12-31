@@ -327,6 +327,77 @@ class Slots(unittest.IsolatedAsyncioTestCase):
             self.member.roles = []
             self.assertIn("already", await bot.claim_trial(self.guild, self.member))
 
+    def expired_trials(self, *member_ids):
+        """Set up expired trials with an uncached member and a dedicated role."""
+        role = Mock(id=888)
+        self.guild.get_role.side_effect = {role.id: role}.get
+        save_json("trials.json", {str(uid): {"role": role.id, "end": 0} for uid in member_ids})
+        self.guild.get_member.return_value = None
+        self.member.roles = [role]
+        return role
+
+    async def test_trial_expiry_fetches_uncached_member_once(self):
+        role = self.expired_trials(1)
+        self.guild.fetch_member = AsyncMock(return_value=self.member)
+
+        await bot.expire_trials()
+        await bot.expire_trials()
+
+        self.guild.fetch_member.assert_awaited_once_with(1)
+        self.member.remove_roles.assert_awaited_once_with(role, reason="Trial ended")
+        self.assertTrue(load_json("trials.json")["1"]["closed"])
+        self.assertEqual([e["action"] for e in load_json("history.json")], ["trial_ended"])
+
+    async def test_trial_expiry_closes_for_departed_member(self):
+        self.expired_trials(1)
+        self.guild.fetch_member = AsyncMock(
+            side_effect=discord.NotFound(Mock(status=404, reason="Not Found"), "Unknown Member")
+        )
+
+        await bot.expire_trials()
+
+        self.guild.fetch_member.assert_awaited_once_with(1)
+        self.member.remove_roles.assert_not_awaited()
+        self.assertTrue(load_json("trials.json")["1"]["closed"])
+
+    async def test_trial_expiry_retries_failed_lookup_without_blocking_other_trials(self):
+        self.expired_trials(1, 2)
+        self.guild.get_member.side_effect = {2: Mock(roles=[])}.get
+        self.guild.fetch_member = AsyncMock(
+            side_effect=[
+                discord.HTTPException(Mock(status=503, reason="Unavailable"), "Try again"),
+                self.member,
+            ]
+        )
+
+        await bot.expire_trials()
+        records = load_json("trials.json")
+        self.assertFalse(records["1"].get("closed"))
+        self.assertTrue(records["2"]["closed"])
+        self.assertEqual([e["userid"] for e in load_json("history.json")], [2])
+
+        await bot.expire_trials()
+        self.member.remove_roles.assert_awaited_once()
+        self.assertTrue(load_json("trials.json")["1"]["closed"])
+        self.assertEqual([e["userid"] for e in load_json("history.json")], [2, 1])
+
+    async def test_trial_expiry_retries_failed_role_removal(self):
+        self.expired_trials(1)
+        self.guild.fetch_member = AsyncMock(return_value=self.member)
+        self.member.remove_roles.side_effect = [
+            discord.Forbidden(Mock(status=403, reason="Forbidden"), "Missing permissions"),
+            None,
+        ]
+
+        await bot.expire_trials()
+        self.assertFalse(load_json("trials.json")["1"].get("closed"))
+        self.assertEqual(load_json("history.json"), [])
+
+        await bot.expire_trials()
+        self.assertTrue(load_json("trials.json")["1"]["closed"])
+        self.assertEqual(self.member.remove_roles.await_count, 2)
+        self.assertEqual(len(load_json("history.json")), 1)
+
     async def test_trial_opt_in(self):
         with patch.dict(bot.config, trial_role_id=0):
             self.assertIn("disabled", await bot.claim_trial(self.guild, self.member))
